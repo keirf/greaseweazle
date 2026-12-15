@@ -32,7 +32,13 @@ model_id = { 1: { 0: 'F1',
                   5: 'F7 Lightning Plus',
                   6: 'F7 Slim',
                   7: 'F7 v3 "Thunderbolt"' },
-             8: { 0: 'Adafruit Floppy Generic' } }
+             # Model IDs {8,9} are reserved for third-party devices.
+             # Submodel IDs must be allocated by updating this canonical list.
+             8: { 0: 'Adafruit Floppy Generic' },
+             9: { 0: 'Ma\'at' } }
+
+def is_third_party_model_id(id):
+    return id == 8 or id == 9
 
 speed_id = { 0: 'Full Speed (12 Mbit/s)',
              1: 'High Speed (480 Mbit/s)' }
@@ -86,7 +92,7 @@ def main(argv) -> None:
 
     try:
         model = model_id[usb.hw_model][usb.hw_submodel]
-        if usb.hw_model != 8:
+        if not is_third_party_model_id(usb.hw_model):
             model = 'Greaseweazle ' + model
     except KeyError:
         model = 'Unknown (0x%02X%02X)' % (usb.hw_model, usb.hw_submodel)
