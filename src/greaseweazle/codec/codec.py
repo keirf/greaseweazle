@@ -160,8 +160,8 @@ from greaseweazle.codec.hp import hp_mmfm
 from greaseweazle.codec.northstar import northstar
 from greaseweazle.codec.micropolis import micropolis
 from greaseweazle.codec.datageneral import datageneral
-from greaseweazle.codec.compucorp665 import compucorp665
-from greaseweazle.codec.compucorp675 import compucorp675
+from greaseweazle.codec.compucorp import compucorp665
+from greaseweazle.codec.compucorp import compucorp675
 
 def mk_trackdef(format_name: str) -> TrackDef:
     if format_name in ['amiga.amigados']:
