@@ -7,8 +7,9 @@
 
 description = "Convert between image formats."
 
-from typing import Dict, Tuple, Optional, Type
+from typing import Dict, List, Tuple, Optional, Type
 
+from bisect import bisect_left
 import sys, copy
 
 import greaseweazle.tools.read
@@ -116,6 +117,91 @@ def convert(args, in_image: Image, out_image: Image) -> None:
     greaseweazle.tools.read.print_summary(args, summary)
 
 
+_SCAN_MAX_CYL = 255
+
+
+def _common_cyls_in_range(a, b, low: int, hi_a: int, hi_b: int) -> List[int]:
+    """Return sorted cylinders >= low common to a[:hi_a] and b[:hi_b]."""
+    i, j = bisect_left(a, low, 0, hi_a), bisect_left(b, low, 0, hi_b)
+    out: List[int] = []
+    while i < hi_a and j < hi_b:
+        if a[i] == b[j]:
+            out.append(a[i])
+            i += 1
+            j += 1
+        elif a[i] < b[j]:
+            i += 1
+        else:
+            j += 1
+    return out
+
+
+def _overflow_common_cyl(a, b, lo_a: int, lo_b: int) -> Optional[int]:
+    """Return an out-of-range cylinder (> _SCAN_MAX_CYL) common to the tails
+    a[lo_a:] and b[lo_b:], or a representative bound if both tails are large."""
+    na, nb = len(a) - lo_a, len(b) - lo_b
+    if na <= 0 or nb <= 0:
+        return None
+    if na > _SCAN_MAX_CYL + 1 and nb > _SCAN_MAX_CYL + 1:
+        return min(a[-1], b[-1])
+    if na > nb:
+        a, b, lo_a, lo_b = b, a, lo_b, lo_a
+    nb_end = len(b)
+    for idx in range(len(a) - 1, lo_a - 1, -1):
+        c = a[idx]
+        pos = bisect_left(b, c, lo_b, nb_end)
+        if pos < nb_end and b[pos] == c:
+            return c
+    return None
+
+
+def extend_scan_cyls(args, out_image_class: Type[Image]) -> None:
+    """Extend the built-in ibm.scan format to cover any explicitly selected
+    cylinders beyond its default geometry."""
+    fmt: codec.DiskDef = args.fmt_cls
+    assert fmt.cyls is not None and fmt.heads is not None # mypy
+    heads = [h for h in args.out_tracks.heads if h in args.tracks.heads]
+    if not heads:
+        return
+    in_cyls, out_cyls = args.tracks.cyls, args.out_tracks.cyls
+    if not in_cyls or not out_cyls:
+        return
+    old_cyls, fmt_heads = fmt.cyls, fmt.heads
+    hi_in = bisect_left(in_cyls, _SCAN_MAX_CYL + 1)
+    hi_out = bisect_left(out_cyls, _SCAN_MAX_CYL + 1)
+    overflow = _overflow_common_cyl(in_cyls, out_cyls, hi_in, hi_out)
+    if overflow is not None:
+        copy.copy(fmt).add_param('cyls', str(overflow + 1))
+    common = _common_cyls_in_range(in_cyls, out_cyls, 0, hi_in, hi_out)
+    if not common:
+        return
+    max_c = common[-1]
+    max_phys = -1
+    if issubclass(out_image_class, IMG):
+        for h in heads:
+            pc, _ = args.out_tracks.ch_to_pch(max_c, h)
+            if pc > max_phys:
+                max_phys = pc
+    if max_c < old_cyls and max_phys < old_cyls:
+        return
+    scan = fmt.track_map[0,0]
+    fmt = copy.copy(fmt)
+    if max_phys >= old_cyls:
+        fmt.add_param('cyls', str(max_phys + 1))
+        fmt.finalise()
+    fmt.track_map = dict(fmt.track_map)
+    if max_phys >= old_cyls:
+        for c in range(old_cyls, max_phys + 1):
+            for h in range(fmt_heads):
+                fmt.track_map[c,h] = scan
+    for c in common:
+        if c >= old_cyls:
+            for h in heads:
+                if 0 <= h < fmt_heads:
+                    fmt.track_map[c,h] = scan
+    args.fmt_cls = fmt
+
+
 def main(argv) -> None:
 
     epilog = (util.speed_desc + "\n" + util.tspec_desc
@@ -188,6 +274,12 @@ Known formats:\n%s"""
     if args.out_tracks is not None:
         out_def_tracks.update_from_trackspec(args.out_tracks.trackspec)
     args.out_tracks = out_def_tracks
+
+    if (args.format is not None
+        and args.format.casefold() == 'ibm.scan'
+        and args.diskdefs is None
+        and args.fmt_cls is not None):
+        extend_scan_cyls(args, out_image_class)
 
     if args.format:
         print("Format " + args.format)
